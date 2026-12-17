@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Metacritic取得テスト</title>
+<style>
+:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+body{margin:0;background:#111318;color:#f3f4f6;padding:22px;line-height:1.55}
+main{max-width:680px;margin:auto}
+h1{font-size:22px;margin:8px 0}
+p,.muted{color:#a7adba;font-size:14px}
+input,button{font:inherit;border-radius:10px;padding:12px;border:1px solid #414653}
+input{box-sizing:border-box;width:100%;background:#20242d;color:white;margin:10px 0}
+button{background:#d9f99d;color:#17200d;font-weight:700;border:0;cursor:pointer}
+button:disabled{opacity:.5}
+.panel{background:#1c2028;border:1px solid #343a46;border-radius:14px;padding:15px;margin:14px 0}
+.result{display:block;width:100%;text-align:left;background:#252b36;color:#f3f4f6;border:1px solid #454d5b;margin:8px 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:#cbd5e1}
+.good{color:#86efac}.bad{color:#fca5a5}
+small{color:#9ca3af}
+</style>
+</head>
+<body>
+<main>
+<h1>Metacritic取得テスト</h1>
+<p>Metacriticの公開検索データからゲームを検索し、MetascoreとUser Scoreを取得できるか確認します。</p>
+<div class="panel">
+<label for="q">ゲームタイトル</label>
+<input id="q" value="Elden Ring" autocomplete="off">
+<button id="search">Metacriticを検索</button>
+<p class="muted">まず検索APIへの接続を確認します。候補を選ぶとスコア取得を試します。</p>
+</div>
+<div id="status" class="panel">待機中</div>
+<div id="results"></div>
+<div id="detail"></div>
+<div class="panel">
+<strong>診断ログ</strong>
+<pre id="log">テスト未実行</pre>
+</div>
+<p><small>非公式の公開エンドポイントを利用する技術検証です。公式APIではなく、将来の仕様変更やアクセス制限により利用できなくなる可能性があります。</small></p>
+</main>
+<script>
+const API_KEY = "1MOZgmNFxvmljaQR1X9KAij9Mo4xAY3u";
+const BASE = "https://backend.metacritic.com";
+const $ = id => document.getElementById(id);
+function log(s){$("log").textContent=s}
+function status(s,kind=""){ $("status").innerHTML=`<span class="${kind}">${s}</span>` }
+async function getJson(url){
+  const res=await fetch(url,{method:"GET",headers:{"Accept":"application/json"}});
+  const body=await res.text();
+  if(!res.ok) throw new Error(`HTTP ${res.status}: ${body.slice(0,300)}`);
+  try{return JSON.parse(body)}catch(e){throw new Error("JSON解析失敗: "+body.slice(0,250))}
+}
+function searchUrl(q){
+ return `${BASE}/finder/metacritic/search/${encodeURIComponent(q)}/web?offset=0&limit=10&sortBy=META_SCORE&sortDirection=DESC&mcoTypeId=13&componentName=search&componentType=SearchResult&apiKey=${API_KEY}`;
+}
+$("search").addEventListener("click",async()=>{
+ const q=$("q").value.trim();
+ if(!q)return;
+ $("search").disabled=true;$("results").innerHTML="";$("detail").innerHTML="";
+ status("検索APIに接続中…");log("検索リクエスト送信:\n"+searchUrl(q));
+ try{
+  const data=await getJson(searchUrl(q));
+  const items=data?.data?.items||[];
+  log("検索API接続成功\nHTTP: 200\n候補数: "+items.length+"\nレスポンス構造: "+Object.keys(data.data||{}).join(", "));
+  status(`検索成功：${items.length}件の候補を取得しました。`,"good");
+  if(!items.length){$("results").textContent="候補が見つかりませんでした。";return}
+  $("results").innerHTML="<div class='panel'><strong>検索候補（正しいタイトルを選択）</strong><div id='choices'></div></div>";
+  const choices=$("choices");
+  items.forEach(item=>{
+   const b=document.createElement("button");b.className="result";
+   const year=item.premiereYear?` (${item.premiereYear})`:"";
+   b.textContent=(item.title||"名称不明")+year+" — "+(item.platform||"機種情報なし");
+   b.addEventListener("click",()=>loadScores(item));
+   choices.appendChild(b);
+  });
+ }catch(e){
+  status("検索に失敗しました。","bad");
+  log("検索失敗\n"+e.name+": "+e.message+"\n\nブラウザからの直接アクセスがCORSで拒否された場合、GitHub Pagesだけでは取得できません。");
+ }finally{$("search").disabled=false}
+});
+async function loadScores(item){
+ $("detail").innerHTML="<div class='panel'>スコア取得中…</div>";
+ const slug=item.slug;
+ if(!slug){$("detail").textContent="検索候補にslugがありません。";return}
+ const productUrl=`${BASE}/games/metacritic/${encodeURIComponent(slug)}/web?componentName=product&componentType=Product&apiKey=${API_KEY}`;
+ const userUrl=`${BASE}/reviews/metacritic/user/games/${encodeURIComponent(slug)}/stats/web?componentName=user-score-summary&componentType=ScoreSummary&apiKey=${API_KEY}`;
+ try{
+  const [p,u]=await Promise.all([getJson(productUrl),getJson(userUrl)]);
+  const product=p?.data?.item||{};
+  const critic=product.criticScoreSummary||{};
+  const user=u?.data?.item||{};
+  $("detail").innerHTML=`<div class="panel"><h2>${escapeHtml(product.title||item.title)}</h2><p>Metascore：<strong>${critic.score??"取得なし"}</strong> / 100</p><p>User Score：<strong>${user.score??"取得なし"}</strong> / 10</p><p>批評家レビュー数：${critic.reviewCount??"不明"}</p><p>ユーザーレビュー数：${user.reviewCount??"不明"}</p><p>代表機種：${escapeHtml(product.platform||"不明")}</p><p class="good">両方のスコア取得に成功しました。</p></div>`;
+  log("検索・スコア取得ともに成功\nタイトル: "+(product.title||item.title)+"\nslug: "+slug+"\nMetascore: "+critic.score+"\nUser Score: "+user.score+"\n批評家レビュー数: "+critic.reviewCount+"\nユーザーレビュー数: "+user.reviewCount+"\n\nこの端末のブラウザからMetacriticのJSON APIにアクセスできました。");
+ }catch(e){
+  $("detail").innerHTML="<div class='panel bad'>スコア取得に失敗しました。</div>";
+  log("検索は成功しましたがスコア取得に失敗\n"+e.name+": "+e.message+"\n\nCORS、アクセス制限、またはAPI仕様変更の可能性があります。");
+ }
+}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+</script>
+</body>
+</html>
